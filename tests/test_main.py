@@ -113,6 +113,7 @@ def _settings(tmp_path: Path, *, chat_id: str = "111") -> SimpleNamespace:
         models=(ModelSpec("gemini-3.1-flash-lite", 10, 450),),
         max_seen_articles=10_000,
         seen_retention_days=7,
+        max_run_seconds=720,
         state_path=tmp_path / "seen.json",
     )
 
@@ -149,6 +150,7 @@ async def test_main_wires_subscription_service_catalog_and_feeds(monkeypatch, tm
     assert captured["telegram"] is telegram
     assert captured["subscriptions"] is subscriptions
     assert captured["feeds"] == ()
+    assert captured["max_run_seconds"] == 720
     assert len(catalogs) == 1 and len(catalogs[0]) == 0
     assert "initial_chat_id" not in captured
 

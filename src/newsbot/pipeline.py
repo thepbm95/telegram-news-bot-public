@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import logging
+import time
 from typing import Protocol
 
 from newsbot.catalog import eligible_recipients
@@ -87,6 +88,8 @@ class Pipeline:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         max_seen_articles: int = 10_000,
         retention_days: int = 7,
+        max_run_seconds: float | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.state_store = state_store
         self.feeds = feeds
@@ -99,8 +102,18 @@ class Pipeline:
         self.now = now
         self.max_seen_articles = max_seen_articles
         self.retention_days = retention_days
+        self.max_run_seconds = max_run_seconds
+        self.monotonic = monotonic
+        self._deadline: float | None = None
         # Followed feeds whose entries have not been refreshed by a successful fetch this run.
         self._unrefreshed_feeds: set[str] = set()
+
+    def _out_of_time(self) -> bool:
+        """True once the run's time budget is spent; unfinished work waits for the next run."""
+        if self._deadline is None or self.monotonic() < self._deadline:
+            return False
+        LOGGER.warning("Run time budget spent; remaining articles wait for the next run")
+        return True
 
     def _timestamp(self) -> str:
         value = self.now()
@@ -218,6 +231,8 @@ class Pipeline:
         for article_id, entry in list(state.seen.items()):
             if entry.pending_message is None:
                 continue
+            if self._out_of_time():
+                return
             if await self._deliver_entry(article_id, state, stats):
                 stats.sent += 1
 
@@ -264,6 +279,7 @@ class Pipeline:
             return await self._dry_run(unseen, stats, limit)
 
         stats = RunStats()
+        self._deadline = None if self.max_run_seconds is None else self.monotonic() + self.max_run_seconds
         self._unrefreshed_feeds = set(state.bootstrapped_feeds)
         try:
             if self.subscriptions is not None:
@@ -271,6 +287,8 @@ class Pipeline:
             self._save(state)
 
             await self._retry_pending(state, stats)
+            if self._out_of_time():
+                return stats
 
             active_ids = {feed_id for subscriber in state.subscribers.values() for feed_id in subscriber.feeds}
             # A feed nobody follows must bootstrap again when re-selected, so its backlog is not sent.
@@ -291,6 +309,8 @@ class Pipeline:
                 new_items = new_items[:limit]
 
             for candidate in new_items:
+                if self._out_of_time():
+                    break
                 entry = self._record(state, candidate, self._timestamp())
                 if not eligible_recipients(entry, state.subscribers):
                     self._save(state)

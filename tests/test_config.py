@@ -33,6 +33,7 @@ def test_loads_expected_feeds_and_limits() -> None:
     )
     assert settings.max_seen_articles == 10_000
     assert settings.seen_retention_days == 7
+    assert settings.max_run_seconds == 720
 
 
 def test_missing_secret_fails_fast() -> None:
@@ -90,3 +91,11 @@ def test_chat_id_is_optional_since_subscribers_use_start() -> None:
     settings = load_settings(env, Path("config/feeds.toml"))
 
     assert settings.telegram_chat_id == ""
+
+
+def test_run_time_budget_is_configurable_and_validated() -> None:
+    env = {"GEMINI_API_KEY": "g", "TELEGRAM_BOT_TOKEN": "t", "MAX_RUN_SECONDS": "300"}
+
+    assert load_settings(env, Path("config/feeds.toml")).max_run_seconds == 300
+    with pytest.raises(ConfigError, match="MAX_RUN_SECONDS"):
+        load_settings({**env, "MAX_RUN_SECONDS": "0"}, Path("config/feeds.toml"))

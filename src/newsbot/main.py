@@ -103,6 +103,7 @@ async def async_main(argv: Sequence[str] | None = None) -> int:
             now=lambda: datetime.now(UTC),
             max_seen_articles=settings.max_seen_articles,
             retention_days=settings.seen_retention_days,
+            max_run_seconds=settings.max_run_seconds,
         )
         stats = await pipeline.run(dry_run=args.dry_run, limit=args.limit)
         print(json.dumps(asdict(stats), ensure_ascii=False, sort_keys=True))

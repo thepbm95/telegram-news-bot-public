@@ -131,6 +131,38 @@ class FakeTelegram:
         return [chat_id for chat_id, _ in self.sent]
 
 
+class Stopwatch:
+    """Stand-in for time.monotonic that only moves when a fake dependency spends time."""
+
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def __call__(self) -> float:
+        return self.value
+
+
+class SlowGemini(FakeGemini):
+    def __init__(self, watch: Stopwatch, seconds: float) -> None:
+        super().__init__()
+        self.watch = watch
+        self.seconds = seconds
+
+    async def summarize(self, extracted: ExtractedArticle, state: BotState) -> SummaryResult:
+        self.watch.value += self.seconds
+        return await super().summarize(extracted, state)
+
+
+class SlowTelegram(FakeTelegram):
+    def __init__(self, watch: Stopwatch, seconds: float) -> None:
+        super().__init__()
+        self.watch = watch
+        self.seconds = seconds
+
+    async def send_message(self, text: str, *, chat_id: str) -> None:
+        self.watch.value += self.seconds
+        await super().send_message(text, chat_id=chat_id)
+
+
 class Harness:
     def __init__(
         self,
@@ -141,6 +173,7 @@ class Harness:
         gemini_fail: bool = False,
         extraction_fail: bool = False,
         subscriptions: object | None = None,
+        **pipeline_options,
     ) -> None:
         self.clock = Clock()
         self.store = MemoryStateStore(state)
@@ -159,6 +192,7 @@ class Harness:
             telegram=self.telegram,
             subscriptions=subscriptions,
             now=self.clock,
+            **pipeline_options,
         )
 
     async def run(self, **kwargs):
@@ -478,3 +512,51 @@ async def test_migrated_history_is_never_resent() -> None:
 
     assert harness.telegram.sent == []
     assert harness.state.seen["old"].feeds == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_run_stops_taking_new_articles_when_time_budget_is_spent() -> None:
+    watch = Stopwatch()
+    harness = Harness(
+        bootstrapped(("111", selected("a"))),
+        {"a": [article("early", minute=1), article("late", minute=9)]},
+        max_run_seconds=100,
+        monotonic=watch,
+    )
+    gemini = harness.pipeline.gemini = SlowGemini(watch, 150)
+
+    await harness.run()
+
+    assert gemini.calls == ["early"]
+    assert harness.state.seen["early"].delivered_to == ["111"]
+    assert "late" not in harness.state.seen
+    assert harness.store.save_calls > 0
+
+    await harness.run()
+
+    assert gemini.calls == ["early", "late"]
+    assert harness.telegram.recipients() == ["111", "111"]
+
+
+@pytest.mark.asyncio
+async def test_pending_retries_respect_time_budget_and_skip_feed_fetch() -> None:
+    watch = Stopwatch()
+    state = bootstrapped(("111", selected("a")))
+    for article_id in ("p1", "p2"):
+        state.seen[article_id] = SeenEntry(
+            url=f"https://example.test/{article_id}",
+            first_seen_at=START.isoformat(),
+            last_seen_at=START.isoformat(),
+            feeds=["a"],
+            pending_message=f"tin {article_id}",
+        )
+    harness = Harness(state, {"a": []}, max_run_seconds=100, monotonic=watch)
+    harness.pipeline.telegram = harness.telegram = SlowTelegram(watch, 150)
+
+    stats = await harness.run()
+
+    assert harness.telegram.recipients() == ["111"]
+    assert stats.sent == 1
+    assert harness.state.seen["p1"].pending_message is None
+    assert harness.state.seen["p2"].pending_message == "tin p2"
+    assert harness.feeds.requests == []

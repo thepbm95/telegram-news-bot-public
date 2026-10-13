@@ -32,6 +32,8 @@ class Settings:
     models: tuple[ModelSpec, ...] = ()
     max_seen_articles: int = 10_000
     seen_retention_days: int = 7
+    # Stay well under the workflow's bot-step timeout so state is saved and the rest waits for the next run.
+    max_run_seconds: int = 720
     state_path: Path = Path("state/seen.json")
 
 
@@ -119,5 +121,6 @@ def load_settings(
         models=_parse_models(env.get("GEMINI_MODELS", "").strip() or DEFAULT_GEMINI_MODELS),
         max_seen_articles=_positive_int(env, "MAX_SEEN_ARTICLES", 10_000),
         seen_retention_days=_positive_int(env, "SEEN_RETENTION_DAYS", 7),
+        max_run_seconds=_positive_int(env, "MAX_RUN_SECONDS", 720),
         state_path=Path(env.get("STATE_PATH", "state/seen.json")),
     )

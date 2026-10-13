@@ -45,6 +45,17 @@ def test_manual_runs_test_but_scheduled_runs_do_not() -> None:
     assert "if: github.event_name != 'schedule'" in test_step
 
 
+def test_state_is_persisted_even_when_the_bot_step_times_out() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    deliver = text.split("- name: Fetch and deliver news", 1)[1].split("- name:", 1)[0]
+    persist = text.split("- name: Persist delivery state", 1)[1]
+
+    # The bot step must be cut off before the job timeout so the persist step still has time.
+    assert "timeout-minutes: 15" in deliver
+    assert "timeout-minutes: 20" in text
+    assert "if: always()" in persist.split("run:", 1)[0]
+
+
 def test_keepalive_commits_monthly_so_public_schedule_stays_enabled() -> None:
     text = KEEPALIVE.read_text(encoding="utf-8")
 

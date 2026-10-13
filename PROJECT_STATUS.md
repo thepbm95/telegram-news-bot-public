@@ -4,11 +4,11 @@
 
 ## Tóm tắt hiện tại
 
-- Cập nhật gần nhất: `2026-09-23`
+- Cập nhật gần nhất: `2026-10-13`
 - Trạng thái dự án: `DONE` — vận hành từ repo public `thepbm95/telegram-news-bot-public`, state ở repo private `thepbm95/telegram-news-bot`
-- Bước đang thực hiện: `Không có — P25–P36 đã hoàn tất`
+- Bước đang thực hiện: `P37 — Lưu state khi lượt chạy bị timeout`
 - Bước tiếp theo: `Theo dõi Actions ở repo public; khi model chính hết quota xem summaries_by_provider để xác nhận model dự phòng`
-- Lỗi đang mở: `0`
+- Lỗi đang mở: `1` (`E-P37-01`)
 - Blocker: không có.
 - Đặc tả gốc: `docs/superpowers/specs/2026-09-18-telegram-news-bot-design.md`
 - Đặc tả P17: `docs/superpowers/specs/2026-09-19-telegram-multi-subscriber-design.md`
@@ -125,6 +125,7 @@ flowchart TD
 | P34 | Giảm phút GitHub Actions | DONE | Lịch 30 phút; lượt lịch không chạy test; ước tính < 2.000 phút/tháng | Người dùng đồng ý sau khi thấy gross ~$3.2, billed $0 (18–23/9). RED 2 test workflow; GREEN 148 test; run `35814262473` xanh 35 giây. Ước tính 48 lượt/ngày ≈ 1.450 phút/tháng. Khuyên người dùng đặt ngân sách Actions $0 |
 | P35 | Tách repo public cho code, giữ state ở repo private | DONE | Repo public mới không có lịch sử state/log cũ; workflow đọc/ghi state repo private qua deploy key; secret mới đủ; dry-run và lượt thật xanh; workflow repo cũ tắt; lịch 15 phút; keepalive 60 ngày | Repo public `thepbm95/telegram-news-bot-public` tạo từ một commit không lịch sử (49 file, không state, secret scan sạch, 150 test). Deploy key ghi vào repo state, secret `STATE_DEPLOY_KEY`, biến `STATE_REPOSITORY`/`STATE_BRANCH` đã đặt; workflow bot ở repo public đang tắt để tránh chạy song song. Người dùng nhập 2 secret. Dry-run `35815726828` xanh (55/55 feed). Tắt workflow repo private, bật repo public; lượt thật `35815816044` xanh, push state vào repo private `7bde06b..e671910`. Keepalive tạo commit `6653deb` thành công |
 | P36 | Lịch 10 phút và giảm commit state | DONE | Cron 10 phút; `last_seen_at` chỉ làm mới khi cũ hơn 1 giờ nên lượt không có gì mới không commit state; test và lượt thật xanh | Người dùng hỏi 5 phút rồi chốt 10 phút. RED 2 test; GREEN 151 test. Run `35816050205` gửi 1 bài và commit state; run `35816106070` ngay sau không có gì mới → `Delivery state is unchanged` |
+| P37 | Lưu state khi lượt chạy bị timeout | IN_PROGRESS | Bước lưu state luôn chạy; lượt chạy có ngân sách thời gian và để phần còn lại cho lượt sau; không gửi lặp; test đạt | RED 6 test; GREEN 155 test (`python -m pytest -q`). Chờ lượt chạy thật sau deploy: run phải xanh và có commit state mới |
 
 ## Nhật ký lỗi
 
@@ -156,6 +157,7 @@ flowchart TD
 | E-P24-01 | P24 | 2026-09-19 | Lệnh kiểm tra lịch sử state dừng với `An empty pipe element is not allowed` | Pipeline PowerShell được đặt trực tiếp sau khối `foreach`, tạo cú pháp không hợp lệ | Gom kết quả vào biến rồi mới format; lệnh sửa chạy thành công và không đọc hoặc in chat ID | RESOLVED |
 | E-P24-02 | P24 | 2026-09-19 | Lệnh gộp cleanup scratch và commit bị công cụ chặn trước khi thực thi | Một command vừa chứa xóa đệ quy vừa chứa thao tác Git nên không qua chính sách an toàn | Không có file nào bị thay đổi bởi lệnh; tách kiểm tra đường dẫn, cleanup và commit thành các thao tác riêng | RESOLVED |
 | E-P30-01 | P30 | 2026-09-23 | Test `last_seen` phát hiện bài vẫn còn trong RSS bị prune rồi gửi lại sau khi bot/RSS ngừng quá 7 ngày | `_save` đầu lượt prune theo `last_seen_at` trước khi tải RSS để làm mới mốc | Prune bảo vệ bài thuộc feed đã khởi tạo nhưng chưa được tải thành công trong lượt; regression test | RESOLVED |
+| E-P37-01 | P37 | 2026-10-13 | Người dùng bấm `/stop` vẫn nhận tin và nhận nhiều hơn; run `38209266568`, `38256620374`, `38313256750` bị `cancelled` sau 20 phút, state repo private không có commit từ `2026-10-12T00:00:27Z` | Cron GitHub trễ hàng giờ nên mỗi lượt gom hàng trăm bài (~174 lần gọi Gemini/20 phút); lượt vượt `timeout-minutes: 20` bị kill, bước `Persist delivery state` không có `if: always()` nên bị bỏ qua; `delivered_to`, offset Telegram và việc gỡ subscriber mất, lượt sau gửi lại cùng bài | Thêm `if: always()` cho bước lưu state, timeout riêng cho bước bot, ngân sách thời gian trong pipeline | OPEN |
 
 Quy ước mã: `E-<bước>-<số thứ tự>`, ví dụ `E-P07-01`.
 
@@ -269,3 +271,5 @@ Không ghi secrets vào repository hoặc chat.
 - `2026-09-23`: P35 DONE; bot chạy từ repo public 15 phút/lần, state lưu repo private, workflow repo cũ đã tắt.
 - `2026-09-23`: Người dùng muốn lịch 5 phút; mở P36 `IN_PROGRESS`.
 - `2026-09-23`: P36 DONE; lịch 10 phút, lượt không có tin không commit state.
+- `2026-10-13`: Người dùng báo `/stop` vẫn nhận tin; chẩn đoán `E-P37-01` (timeout 20 phút bỏ qua bước lưu state); mở P37 `IN_PROGRESS`.
+- `2026-10-13`: P37 local gate đạt (155 test, compileall, secret scan sạch); push repo public và chờ lượt chạy thật.
